@@ -12,7 +12,7 @@ BASE=Path(os.getenv('TACTICAI_DATA','/data'));BASE.mkdir(parents=True,exist_ok=T
 # Completed jobs keep their source until the project is archived/deleted.
 import tempfile
 TOKEN=os.getenv('TACTICAI_WORKER_TOKEN','')
-app=FastAPI(title='TacticAI Worker',version='1.8')
+app=FastAPI(title='TacticAI Worker',version='1.9')
 ALLOWED_ORIGINS=[x.strip() for x in os.getenv('TACTICAI_CORS_ORIGINS','*').split(',') if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=ALLOWED_ORIGINS,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['*'],allow_credentials=False,max_age=86400)
 
@@ -202,7 +202,7 @@ async def upload_chunk(j:str,request:Request,chunk:UploadFile=File(...),index:in
     auth(request)
     x=readj(j)
     if not x: raise HTTPException(404,'Job not found')
-    src=Path(tempfile.gettempdir())/x.get('source','')
+    src=job_dir(j)/Path(x.get('source','')).name
     if not src.name: raise HTTPException(400,'Upload source not initialized')
     if total_chunks != int(x.get('upload_total_chunks',total_chunks)): raise HTTPException(400,'Chunk total mismatch')
     try:
@@ -224,7 +224,7 @@ async def upload_finalize(j:str,request:Request):
     if not x: raise HTTPException(404,'Job not found')
     total=int(x.get('upload_total_chunks',0)); received=int(x.get('upload_received_chunks',0))
     if total<=0 or received<total: raise HTTPException(409,f'Upload incomplete: {received}/{total} chunks')
-    src=Path(tempfile.gettempdir())/x.get('source','')
+    src=job_dir(j)/Path(x.get('source','')).name
     if not src.exists() or src.stat().st_size<=0: raise HTTPException(400,'Uploaded video is empty or missing')
     x['status']='queued';x['message']='Vídeo recibido';x['progress']=0
     writej(j,x)
