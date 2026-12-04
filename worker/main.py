@@ -324,14 +324,14 @@ async def process(j,src,fps,team,opp):
         else:
             try: src.unlink()
             except Exception: pass
-        (job_dir(j)/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
-        (job_dir(j)/'project_context.json').write_text(json.dumps(c,ensure_ascii=False,indent=2))
         x=readj(j) or {}
-        c=x.get('context',c)
+        c=x.get('context',{})
         c['video']=result
         c['clips']=result.get('clips',[])
         c['evidence_ledger']=result.get('evidence_ledger',[])
         x.update({'status':'completed','progress':100,'message':'Análisis completado','result':result,'context':c})
+        (job_dir(j)/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        (job_dir(j)/'project_context.json').write_text(json.dumps(c,ensure_ascii=False,indent=2))
         writej(j,x)
     except Exception as e:
         x=readj(j);x['status']='error';x['message']=str(e);writej(j,x)
