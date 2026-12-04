@@ -145,7 +145,7 @@ def render_evidence_clips(j:str,src:Path,result:dict,max_clips:int=3):
     return rendered
 
 @app.get('/health')
-def health(): return {'ok':True,'service':'tacticai-worker','version':'1.8'}
+def health(): return {'ok':True,'service':'tacticai-worker','version':'1.9'}
 
 @app.post('/projects')
 def create_project(payload:Dict[str,Any]):
