@@ -169,7 +169,7 @@ def update_context(j:str,payload:Dict[str,Any],request:Request):
 
 
 @app.post('/jobs/upload/init')
-def upload_init(request:Request, project_id:str=Form(''), team:str=Form(''), opponent:str=Form(''), sample_fps:float=Form(2), filename:str=Form('video.mp4'), total_chunks:int=Form(...)):
+def upload_init(request:Request, project_id:str=Form(''), team:str=Form(''), opponent:str=Form(''), sample_fps:float=Form(2), filename:str=Form('video.mp4'), total_chunks:int=Form(...), chunk_size:int=Form(8388608), total_bytes:int=Form(0)):
     auth(request)
     j=project_id or str(uuid.uuid4())
     job_dir(j).mkdir(parents=True,exist_ok=True)
@@ -191,7 +191,7 @@ def upload_init(request:Request, project_id:str=Form(''), team:str=Form(''), opp
     for key,default in defaults['context'].items():
         if key not in ctx:
             ctx[key]=default.copy() if isinstance(default,dict) else list(default) if isinstance(default,list) else default
-    old.update({'id':j,'project_id':j,'status':'uploading','message':'Preparando subida por bloques','progress':0,'source':src.name,'sample_fps':sample_fps,'team':team,'opponent':opponent,'upload_total_chunks':total_chunks,'upload_received_chunks':0})
+    old.update({'id':j,'project_id':j,'status':'uploading','message':'Preparando subida por bloques','progress':0,'source':src.name,'sample_fps':sample_fps,'team':team,'opponent':opponent,'upload_total_chunks':total_chunks,'upload_chunk_size':chunk_size,'upload_total_bytes':total_bytes,'upload_received_chunks':0,'upload_received_indices':[]})
     ctx['video']={'source':src.name,'team':team,'opponent':opponent}
     writej(j,old)
     src.touch()
@@ -206,14 +206,27 @@ async def upload_chunk(j:str,request:Request,chunk:UploadFile=File(...),index:in
     if not src.name: raise HTTPException(400,'Upload source not initialized')
     if total_chunks != int(x.get('upload_total_chunks',total_chunks)): raise HTTPException(400,'Chunk total mismatch')
     try:
+        total=int(x.get('upload_total_chunks',total_chunks))
+        chunk_size=int(x.get('upload_chunk_size',8388608))
+        if index<0 or index>=total: raise HTTPException(400,'Chunk index out of range')
+        if chunk_size<=0: raise HTTPException(400,'Invalid chunk size')
         data=await chunk.read()
-        mode='ab' if index>0 else 'wb'
-        with src.open(mode) as out: out.write(data)
-        x['upload_received_chunks']=max(int(x.get('upload_received_chunks',0)),index+1)
+        if not data or len(data)>chunk_size or (index<total-1 and len(data)!=chunk_size):
+            raise HTTPException(400,'Invalid chunk length')
+        # Write at the chunk's byte offset so retries overwrite the same bytes
+        # instead of appending duplicates to the video.
+        with src.open('r+b') as out:
+            out.seek(index*chunk_size)
+            out.write(data)
+        received_indices=sorted(set(int(v) for v in x.get('upload_received_indices',[]))|{index})
+        x['upload_received_indices']=received_indices
+        x['upload_received_chunks']=len(received_indices)
         x['progress']=min(95,round(95*x['upload_received_chunks']/total_chunks))
         x['message']=f'Bloque {index+1}/{total_chunks} recibido'
         writej(j,x)
         return {'ok':True,'id':j,'chunk':index,'received_chunks':x['upload_received_chunks'],'total_chunks':total_chunks}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(500,f'chunk_save_error: {type(e).__name__}: {e}')
 
@@ -223,9 +236,14 @@ async def upload_finalize(j:str,request:Request):
     x=readj(j)
     if not x: raise HTTPException(404,'Job not found')
     total=int(x.get('upload_total_chunks',0)); received=int(x.get('upload_received_chunks',0))
-    if total<=0 or received<total: raise HTTPException(409,f'Upload incomplete: {received}/{total} chunks')
+    indices=set(int(v) for v in x.get('upload_received_indices',[]))
+    if total<=0 or received!=total or len(indices)!=total or indices!=set(range(total)):
+        raise HTTPException(409,f'Upload incomplete: {received}/{total} chunks')
     src=job_dir(j)/Path(x.get('source','')).name
+    expected_bytes=int(x.get('upload_total_bytes',0))
     if not src.exists() or src.stat().st_size<=0: raise HTTPException(400,'Uploaded video is empty or missing')
+    if expected_bytes>0 and src.stat().st_size!=expected_bytes:
+        raise HTTPException(400,f'Upload size mismatch: {src.stat().st_size}/{expected_bytes} bytes')
     x['status']='queued';x['message']='Vídeo recibido';x['progress']=0
     writej(j,x)
     import asyncio
