@@ -310,13 +310,20 @@ async def process(j,src,fps,team,opp):
         writej(j,x)
         if os.getenv('TACTICAI_PERSIST_SOURCE','1')!='0':
             persisted=job_dir(j)/src.name
-            shutil.copy2(src,persisted)
+            # Chunked uploads already live in the persistent job directory.
+            # Copy only legacy/temp uploads; never copy a file onto itself or
+            # unlink the persistent source after analysis.
+            if src.resolve() != persisted.resolve():
+                shutil.copy2(src,persisted)
+                try: src.unlink()
+                except Exception: pass
             x=readj(j) or {}
             x['source']=persisted.name
             x['source_persisted']=True
             writej(j,x)
-        try: src.unlink()
-        except Exception: pass
+        else:
+            try: src.unlink()
+            except Exception: pass
         (job_dir(j)/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         (job_dir(j)/'project_context.json').write_text(json.dumps(c,ensure_ascii=False,indent=2))
     except Exception as e:
