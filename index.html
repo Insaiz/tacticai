@@ -30,7 +30,14 @@ async function apiFetch(path,options={}){
       let body={};
       try{body=raw?JSON.parse(raw):{}}catch(_){body={raw:raw.slice(0,1000)}}
       if(!r.ok){
-        throw new Error('HTTP '+r.status+' · '+(body.error||body.message||body.raw||'Respuesta del servidor'));
+        const httpError=new Error('HTTP '+r.status+' · '+(body.error||body.message||body.raw||'Respuesta del servidor'));
+        // A 502/503/504 from the Cloudflare proxy can mean the proxy could
+        // not reach Railway. Try Railway directly before surfacing the error.
+        if(base===bases[0]&&[502,503,504].includes(r.status)){
+          lastError=httpError;
+          continue;
+        }
+        throw httpError;
       }
       return body;
     }catch(e){
