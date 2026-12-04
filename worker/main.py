@@ -305,9 +305,9 @@ async def process(j,src,fps,team,opp):
         for clip in result.get('clips',[]):
             clip.setdefault('playable',False)
             clip.setdefault('visualization','pending_render')
-        x=readj(j);x['status']='completed';x['progress']=100;x['message']='Análisis completado';x['result']=result
-        c=x.get('context',{});c['video']=result;c['clips']=result.get('clips',[]);c['evidence_ledger']=result.get('evidence_ledger',[]);x['context']=c
-        writej(j,x)
+        # Persist the source and analysis artifacts before exposing the job as
+        # completed. Otherwise the browser can request /render in the small
+        # window where status is complete but the source file is not ready yet.
         if os.getenv('TACTICAI_PERSIST_SOURCE','1')!='0':
             persisted=job_dir(j)/src.name
             # Chunked uploads already live in the persistent job directory.
@@ -326,6 +326,13 @@ async def process(j,src,fps,team,opp):
             except Exception: pass
         (job_dir(j)/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
         (job_dir(j)/'project_context.json').write_text(json.dumps(c,ensure_ascii=False,indent=2))
+        x=readj(j) or {}
+        c=x.get('context',c)
+        c['video']=result
+        c['clips']=result.get('clips',[])
+        c['evidence_ledger']=result.get('evidence_ledger',[])
+        x.update({'status':'completed','progress':100,'message':'Análisis completado','result':result,'context':c})
+        writej(j,x)
     except Exception as e:
         x=readj(j);x['status']='error';x['message']=str(e);writej(j,x)
 
